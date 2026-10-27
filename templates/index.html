@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MNIST 实时识别终端</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body, html { width: 100%; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background-color: #ffffff; overflow: hidden; }
+        .app-container { display: flex; width: 100vw; height: 100vh; }
+        
+        .left-panel {
+            flex: 1.2; background-color: #f8fafc; display: flex; flex-direction: column; align-items: center; justify-content: center;
+            position: relative; border-right: 1px solid #e2e8f0;
+            background-image: linear-gradient(#e2e8f0 1px, transparent 1px), linear-gradient(90deg, #e2e8f0 1px, transparent 1px);
+            background-size: 40px 40px; background-position: center;
+        }
+        .title { position: absolute; top: 40px; font-size: 24px; font-weight: 600; color: #1e293b; letter-spacing: 2px; display: flex; align-items: center; gap: 10px; }
+        .title::before { content: ''; display: block; width: 8px; height: 8px; border-radius: 50%; background-color: #3b82f6; box-shadow: 0 0 10px #3b82f6; }
+        
+        .canvas-wrapper { position: relative; background-color: #0f172a; border-radius: 16px; padding: 10px; box-shadow: 0 20px 50px rgba(0,0,0,0.15), 0 0 0 1px rgba(255,255,255,0.1) inset; transition: transform 0.3s ease; }
+        .canvas-wrapper:hover { transform: translateY(-5px); }
+        canvas { background-color: #0f172a; border-radius: 8px; cursor: crosshair; box-shadow: 0 0 40px rgba(59, 130, 246, 0.2) inset; }
+        
+        .controls { margin-top: 40px; display: flex; gap: 20px; }
+        button { padding: 12px 32px; font-size: 16px; font-weight: 500; border-radius: 8px; border: none; cursor: pointer; transition: all 0.2s ease; letter-spacing: 1px; }
+        #clear-btn { background-color: #ffffff; color: #475569; border: 1px solid #cbd5e1; box-shadow: 0 2px 4px rgba(0,0,0,0.02); }
+        #clear-btn:hover { background-color: #f1f5f9; color: #0f172a; }
+        #predict-btn { background-color: #0f172a; color: #ffffff; box-shadow: 0 4px 15px rgba(15, 23, 42, 0.3); }
+        #predict-btn:hover { background-color: #1e293b; box-shadow: 0 6px 20px rgba(15, 23, 42, 0.4); transform: translateY(-2px); }
+        
+        .right-panel { flex: 1; background-color: #ffffff; display: flex; flex-direction: column; justify-content: center; padding: 40px 60px; }
+        
+        .result-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 30px;}
+        .result-left { display: flex; flex-direction: column;}
+        .result-left h2 { font-size: 16px; color: #64748b; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 10px; }
+        #result-highlight { font-size: 72px; font-weight: 800; color: #0f172a; line-height: 1; font-family: 'Courier New', Courier, monospace; transition: color 0.3s; }
+        
+        /* 调试图片的样式 */
+        .debug-box { display: flex; flex-direction: column; align-items: center; background: #f8fafc; padding: 10px; border-radius: 12px; border: 1px solid #e2e8f0;}
+        .debug-box p { font-size: 12px; color: #94a3b8; margin-bottom: 5px; }
+        #debug-img { width: 100px; height: 100px; background: black; border-radius: 4px; display: none; image-rendering: pixelated; }
+
+        .prob-list { display: flex; flex-direction: column; gap: 12px; }
+        .prob-row { display: flex; align-items: center; font-family: 'Courier New', Courier, monospace; }
+        .prob-label { width: 30px; font-size: 16px; font-weight: 700; color: #94a3b8; }
+        .prob-bar-container { flex-grow: 1; height: 12px; background-color: #f1f5f9; border-radius: 6px; margin: 0 20px; overflow: hidden; position: relative; }
+        .prob-bar-fill { height: 100%; width: 0%; background: #cbd5e1; border-radius: 6px; transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.4s ease; }
+        .prob-value { width: 60px; text-align: right; font-size: 14px; color: #94a3b8; }
+        
+        .prob-row.highest .prob-label { color: #0f172a; }
+        .prob-row.highest .prob-value { color: #0f172a; font-weight: bold; }
+        .prob-row.highest .prob-bar-fill { background: linear-gradient(90deg, #3b82f6, #06b6d4); box-shadow: 0 0 10px rgba(6, 182, 212, 0.5); }
+        #error-msg { color: #ef4444; font-size: 14px; margin-top: 10px; display: none; }
+    </style>
+</head>
+<body>
+    <div class="app-container">
+        <div class="left-panel">
+            <div class="title">DIGIT RECOGNITION</div>
+            <div class="canvas-wrapper">
+                <canvas id="canvas" width="400" height="400"></canvas>
+            </div>
+            <div class="controls">
+                <button id="clear-btn">清空画板</button>
+                <button id="predict-btn">开始识别</button>
+            </div>
+        </div>
+        
+        <div class="right-panel">
+            <div class="result-top">
+                <div class="result-left">
+                    <h2>预测结果</h2>
+                    <div id="result-highlight">-</div>
+                    <div id="error-msg">请先画一个数字</div>
+                </div>
+                <!-- 模型眼中的样子 -->
+                <div class="debug-box">
+                    <p>模型眼中的 28x28</p>
+                    <img id="debug-img" src="" alt="debug">
+                </div>
+            </div>
+
+            <div class="prob-list" id="probability-bars"></div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const resultHighlight = document.getElementById('result-highlight');
+        const errorMsg = document.getElementById('error-msg');
+        const probBarsContainer = document.getElementById('probability-bars');
+        const debugImg = document.getElementById('debug-img');
+        let isDrawing = false;
+
+        // 设置画笔（12px 较细）
+        ctx.lineWidth = 12; 
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#ffffff'; 
+        ctx.shadowColor = '#3b82f6';
+        ctx.shadowBlur = 5;
+
+        for (let i = 0; i < 10; i++) {
+            probBarsContainer.innerHTML += `
+                <div class="prob-row" id="row-${i}">
+                    <div class="prob-label">${i}</div>
+                    <div class="prob-bar-container">
+                        <div class="prob-bar-fill" id="bar-${i}"></div>
+                    </div>
+                    <div class="prob-value" id="val-${i}">0.00%</div>
+                </div>
+            `;
+        }
+
+        canvas.addEventListener('mousedown', (e) => {
+            isDrawing = true;
+            ctx.beginPath();
+            const rect = canvas.getBoundingClientRect();
+            ctx.moveTo(e.clientX - rect.left, e.clientY - rect.top);
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (isDrawing) {
+                const rect = canvas.getBoundingClientRect();
+                ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
+                ctx.stroke();
+            }
+        });
+
+        canvas.addEventListener('mouseup', () => isDrawing = false);
+        canvas.addEventListener('mouseout', () => isDrawing = false);
+
+        document.getElementById('clear-btn').addEventListener('click', () => {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            resultHighlight.innerText = "-";
+            errorMsg.style.display = 'none';
+            debugImg.style.display = 'none'; // 隐藏调试图
+            for (let i = 0; i < 10; i++) {
+                document.getElementById(`bar-${i}`).style.width = '0%';
+                document.getElementById(`val-${i}`).innerText = '0.00%';
+                document.getElementById(`row-${i}`).classList.remove('highest');
+            }
+        });
+
+        document.getElementById('predict-btn').addEventListener('click', () => {
+            const blank = document.createElement('canvas');
+            blank.width = canvas.width;
+            blank.height = canvas.height;
+            if (canvas.toDataURL() === blank.toDataURL()) {
+                errorMsg.style.display = 'block';
+                return;
+            }
+            errorMsg.style.display = 'none';
+
+            const imageData = canvas.toDataURL('image/png');
+            resultHighlight.innerText = "...";
+
+            fetch('/predict', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ image: imageData })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.error) {
+                    errorMsg.innerText = data.error;
+                    errorMsg.style.display = 'block';
+                    resultHighlight.innerText = "-";
+                    return;
+                }
+
+                resultHighlight.innerText = data.prediction;
+
+                // 显示模型眼中的 28x28 图片
+                if (data.debug_image) {
+                    debugImg.src = data.debug_image;
+                    debugImg.style.display = 'block';
+                }
+
+                for (let i = 0; i < 10; i++) {
+                    const prob = data.probabilities[i];
+                    const percentage = (prob * 100).toFixed(2) + '%';
+                    
+                    document.getElementById(`bar-${i}`).style.width = percentage;
+                    document.getElementById(`val-${i}`).innerText = percentage;
+                    document.getElementById(`row-${i}`).classList.remove('highest');
+
+                    if (i === data.prediction) {
+                        document.getElementById(`row-${i}`).classList.add('highest');
+                    }
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                resultHighlight.innerText = "Error";
+            });
+        });
+    </script>
+</body>
+</html>
