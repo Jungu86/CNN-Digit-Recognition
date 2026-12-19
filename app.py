@@ -28,12 +28,12 @@ app = Flask(__name__)
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 logging.info(f"当前使用的计算设备: {device}")
 
-model = CNN()
+model = CNN().to(device)
 
 # 检查权重文件
 weight_path = "weights/mnist_cnn.pth"
 if not os.path.exists(weight_path):
-    logging.error(f"找不到模型权重文件: {weight_path}，请先运行 train.py 训练模型！")
+    logging.error(f"找不到模型权重文件: {weight_path}，请先运行 pytorch_mnist.py 训练模型！")
     raise FileNotFoundError(f"缺少文件: {weight_path}")
 
 model.load_state_dict(torch.load(weight_path, map_location=device))
@@ -52,7 +52,9 @@ def index():
 @app.route('/predict', methods=['POST'])
 def predict():
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True)
+        if not data or 'image' not in data:
+            return jsonify({'error': '请求体必须包含 image 字段'}), 400
         image_data = data['image']
         
         # 1. 解码前端图片
@@ -64,7 +66,7 @@ def predict():
         bbox = img.getbbox()
         if bbox is None: 
             logging.warning("用户提交了空画板。")
-            return jsonify({'error': '画板是空的', 'prediction': -1, 'probabilities': [0.0]*10})
+            return jsonify({'error': '画板是空的', 'prediction': -1, 'probabilities': [0.0]*10}), 400
         
         img = img.crop(bbox)
         img.thumbnail((20, 20), Image.Resampling.LANCZOS)
@@ -113,7 +115,8 @@ def predict():
         
     except Exception as e:
         logging.error(f"服务器发生异常: {str(e)}", exc_info=True)
-        return jsonify({'error': '服务器内部错误', 'prediction': -1, 'probabilities': [0.0]*10})
+        return jsonify({'error': '服务器内部错误', 'prediction': -1, 'probabilities': [0.0]*10}), 500
 
 if __name__ == '__main__':
-    app.run(debug=True, port=5000)
+    # 调试模式通过环境变量开启，避免把 debug=True 带进生产环境
+    app.run(host="127.0.0.1", port=5000, debug=os.getenv("FLASK_DEBUG") == "1")
